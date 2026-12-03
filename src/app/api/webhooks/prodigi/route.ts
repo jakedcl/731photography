@@ -1,18 +1,38 @@
+import { timingSafeEqual } from "crypto";
+
 import { handleProdigiStatusEmails } from "@/lib/prodigiNotify";
 import type { ProdigiCallbackEvent } from "@/lib/prodigi";
 
 export const runtime = "nodejs";
 
-function authorize(request: Request) {
+function authorize(
+  request: Request,
+): { authorized: true } | { authorized: false; status: number } {
   const secret = process.env.PRODIGI_WEBHOOK_SECRET?.trim();
-  if (!secret) return true;
-  const token = new URL(request.url).searchParams.get("token");
-  return token === secret;
+  if (!secret) {
+    console.error(
+      "PRODIGI_WEBHOOK_SECRET is not set; rejecting Prodigi webhook request.",
+    );
+    return { authorized: false, status: 503 };
+  }
+
+  const token = new URL(request.url).searchParams.get("token") ?? "";
+  const tokenBuf = Buffer.from(token);
+  const secretBuf = Buffer.from(secret);
+  if (
+    tokenBuf.length !== secretBuf.length ||
+    !timingSafeEqual(tokenBuf, secretBuf)
+  ) {
+    return { authorized: false, status: 401 };
+  }
+
+  return { authorized: true };
 }
 
 export async function POST(request: Request) {
-  if (!authorize(request)) {
-    return Response.json({ error: "Unauthorized." }, { status: 401 });
+  const auth = authorize(request);
+  if (!auth.authorized) {
+    return Response.json({ error: "Unauthorized." }, { status: auth.status });
   }
 
   let event: ProdigiCallbackEvent;

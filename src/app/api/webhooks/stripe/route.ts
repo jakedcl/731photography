@@ -1,14 +1,45 @@
 import type Stripe from "stripe";
 
 import { sendTransactionalEmail } from "@/lib/email";
-import { fulfillPrintOrder } from "@/lib/fulfillPrintOrder";
+import {
+  fulfillPrintOrder,
+  type FulfillmentResult,
+} from "@/lib/fulfillPrintOrder";
 import {
   buildBuyerOrderConfirmation,
   buildOwnerOrderEmail,
 } from "@/lib/orderEmails";
+import { prodigiEnvironment } from "@/lib/prodigi";
 import { getStripe } from "@/lib/stripe";
 
 export const runtime = "nodejs";
+
+const FULFILLMENT_COMPLETE = "fulfillmentComplete";
+const PRODIGI_ORDER_ID = "prodigiOrderId";
+const PRODIGI_SKU = "prodigiSku";
+
+function fulfillmentFromMetadata(
+  meta: Stripe.Metadata,
+): FulfillmentResult | null {
+  if (!meta[PRODIGI_ORDER_ID]?.trim()) return null;
+  return {
+    ok: true,
+    environment: prodigiEnvironment(),
+    prodigiOrderId: meta[PRODIGI_ORDER_ID],
+    prodigiSku: meta[PRODIGI_SKU] || undefined,
+  };
+}
+
+async function persistSessionMetadata(
+  stripe: Stripe,
+  sessionId: string,
+  existing: Stripe.Metadata,
+  patch: Record<string, string>,
+) {
+  await stripe.checkout.sessions.update(sessionId, {
+    metadata: { ...existing, ...patch },
+  });
+}
 
 export async function POST(request: Request) {
   const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
@@ -47,20 +78,41 @@ export async function POST(request: Request) {
       const details = full.customer_details;
       const address = details?.address;
 
-      const fulfillment = await fulfillPrintOrder({
-        stripeSessionId: full.id,
-        orderNumber: meta.orderNumber,
-        slug: meta.slug || "",
-        sizeSku: meta.sizeSku || "",
-        sizeLabel: meta.sizeLabel,
-        finishSku: meta.finishSku,
-        finishLabel: meta.finishLabel,
-        title: meta.title,
-        customerName: details?.name,
-        customerEmail: details?.email,
-        customerPhone: details?.phone,
-        address,
-      });
+      if (meta[FULFILLMENT_COMPLETE] === "true") {
+        return Response.json({ received: true, alreadyFulfilled: true });
+      }
+
+      const fulfillment =
+        fulfillmentFromMetadata(meta) ||
+        (await fulfillPrintOrder({
+          stripeSessionId: full.id,
+          orderNumber: meta.orderNumber,
+          slug: meta.slug || "",
+          sizeSku: meta.sizeSku || "",
+          sizeLabel: meta.sizeLabel,
+          finishSku: meta.finishSku,
+          finishLabel: meta.finishLabel,
+          title: meta.title,
+          customerName: details?.name,
+          customerEmail: details?.email,
+          customerPhone: details?.phone,
+          address,
+        }));
+
+      if (!fulfillment.ok) {
+        throw new Error(fulfillment.error || "Print fulfillment failed.");
+      }
+
+      if (!meta[PRODIGI_ORDER_ID] && fulfillment.prodigiOrderId) {
+        const prodigiPatch: Record<string, string> = {
+          [PRODIGI_ORDER_ID]: fulfillment.prodigiOrderId,
+        };
+        if (fulfillment.prodigiSku) {
+          prodigiPatch[PRODIGI_SKU] = fulfillment.prodigiSku;
+        }
+        await persistSessionMetadata(stripe, full.id, meta, prodigiPatch);
+        Object.assign(meta, prodigiPatch);
+      }
 
       const ownerEmail = buildOwnerOrderEmail({
         title: meta.title,
@@ -112,12 +164,15 @@ export async function POST(request: Request) {
         }
       }
 
-      if (!fulfillment.ok) {
-        console.error("Prodigi fulfillment failed:", fulfillment);
-      }
+      await persistSessionMetadata(stripe, full.id, meta, {
+        [FULFILLMENT_COMPLETE]: "true",
+      });
     } catch (err) {
       console.error("Order fulfillment / email failed:", err);
-      // Acknowledge Stripe so it doesn't retry forever for email issues
+      return Response.json(
+        { error: "Fulfillment failed; Stripe will retry." },
+        { status: 500 },
+      );
     }
   }
 
