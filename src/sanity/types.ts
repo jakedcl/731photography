@@ -255,7 +255,7 @@ export type PRINT_SIZES_QUERY_RESULT =
 export type PHOTOS_QUERY_RESULT = Array<{
   _id: string;
   title: string | null;
-  slug: string | null;
+  slug: string;
   caption: string | null;
   forSale: boolean | null;
   featured: boolean | null;
@@ -272,11 +272,11 @@ export type PHOTOS_QUERY_RESULT = Array<{
           height: number | null;
         } | null;
       } | null;
-    } | null;
+    };
     alt: string | null;
     hotspot: SanityImageHotspot | null;
     crop: SanityImageCrop | null;
-  } | null;
+  };
 }>;
 
 // Source: src/sanity/lib/queries.ts
@@ -362,7 +362,7 @@ export type PHOTO_BY_SLUG_QUERY_RESULT = {
 // Variable: PHOTO_SLUGS_QUERY
 // Query: *[_type == "photo" && defined(slug.current)]{ "slug": slug.current }
 export type PHOTO_SLUGS_QUERY_RESULT = Array<{
-  slug: string | null;
+  slug: string;
 }>;
 
 // Query TypeMap
