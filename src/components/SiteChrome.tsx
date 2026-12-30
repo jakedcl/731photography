@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Link from "next/link";
 
 const links = [
@@ -158,9 +159,20 @@ export function SiteFooter({
             </div>
           </div>
         </div>
-        <p className="text-xs text-stone-400">
-          © {year} {siteTitle}. All photographs remain copyright of the artist.
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-stone-400">
+            © {year} {siteTitle}. All photographs remain copyright of the artist.
+          </p>
+          <a
+            className="footer-mark"
+            href="https://dcldev.com"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Site by DCL Dev"
+          >
+            <Image src="/by-dcldev.png" alt="" width={70} height={50} />
+          </a>
+        </div>
       </div>
     </footer>
   );
